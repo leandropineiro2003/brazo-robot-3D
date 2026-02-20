@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador Brazo Robótico 3D</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: sans-serif; background-color: #1a1a1a; color: white; }
+        #ui-container {
+            position: absolute; top: 10px; left: 10px;
+            background: rgba(0, 0, 0, 0.8); padding: 15px;
+            border-radius: 8px; width: 280px; z-index: 10;
+            max-height: 90vh; overflow-y: auto;
+        }
+        .control-group { margin-bottom: 15px; border-bottom: 1px solid #444; padding-bottom: 10px; }
+        label { display: block; font-size: 12px; margin-bottom: 5px; color: #aaa; }
+        input[type="range"] { width: 100%; }
+        .val-display { float: right; color: #00ffcc; font-weight: bold; }
+        h2 { font-size: 18px; margin-top: 0; color: #00ffcc; }
+    </style>
+</head>
+<body>
+
+<div id="ui-container">
+    <h2>Control de Brazo</h2>
+    
+    <div class="control-group">
+        <label>Hombro (Giro Y) <span id="val-hombroY" class="val-display">0</span></label>
+        <input type="range" id="hombroY" min="-180" max="180" value="0">
+        <label>Hombro (Elevación X) <span id="val-hombroX" class="val-display">0</span></label>
+        <input type="range" id="hombroX" min="-90" max="90" value="0">
+    </div>
+
+    <div class="control-group">
+        <label>Codo (Flexión) <span id="val-codo" class="val-display">0</span></label>
+        <input type="range" id="codo" min="0" max="140" value="0">
+    </div>
+
+    <div class="control-group">
+        <label>Muñeca (Rotación) <span id="val-muneca" class="val-display">0</span></label>
+        <input type="range" id="muneca" min="-90" max="90" value="0">
+    </div>
+
+    <div class="control-group">
+        <label>Pinza (Apertura) <span id="val-pinza" class="val-display">0</span></label>
+        <input type="range" id="pinza" min="0" max="0.5" step="0.01" value="0.2">
+    </div>
+
+    <div class="control-group">
+        <label>Velocidad de Movimiento <span id="val-speed" class="val-display">0.05</span></label>
+        <input type="range" id="speed" min="0.01" max="0.2" step="0.01" value="0.05">
+    </div>
+</div>
+
+<script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+    // --- CONFIGURACIÓN ESCENA ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x222222);
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const light = new THREE.DirectionalLight(0xffffff, 1);
+    light.position.set(5, 5, 5);
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0x404040));
+
+    // --- CONSTRUCCIÓN DEL BRAZO (JERARQUÍA) ---
+    // Columna (Base fija)
+    const baseGeo = new THREE.CylinderGeometry(0.5, 0.5, 4);
+    const material = new THREE.MeshStandardMaterial({ color: 0x555555 });
+    const columna = new THREE.Mesh(baseGeo, material);
+    scene.add(columna);
+
+    // Hombro
+    const hombroGroup = new THREE.Group();
+    hombroGroup.position.set(0, 1.5, 0); // Altura del hombro en la columna
+    columna.add(hombroGroup);
+
+    // Brazo (Upper Arm)
+    const brazoGeo = new THREE.BoxGeometry(0.4, 2, 0.4);
+    brazoGeo.translate(0, 1, 0); // Mover pivote al extremo
+    const brazo = new THREE.Mesh(brazoGeo, new THREE.MeshStandardMaterial({ color: 0x00ffcc }));
+    hombroGroup.add(brazo);
+
+    // Codo
+    const codoGroup = new THREE.Group();
+    codoGroup.position.set(0, 2, 0);
+    brazo.add(codoGroup);
+
+    // Antebrazo (Forearm)
+    const antebrazoGeo = new THREE.BoxGeometry(0.3, 1.5, 0.3);
+    antebrazoGeo.translate(0, 0.75, 0);
+    const antebrazo = new THREE.Mesh(antebrazoGeo, new THREE.MeshStandardMaterial({ color: 0x00ccaa }));
+    codoGroup.add(antebrazo);
+
+    // Muñeca
+    const munecaGroup = new THREE.Group();
+    munecaGroup.position.set(0, 1.5, 0);
+    antebrazo.add(munecaGroup);
+
+    // Mano/Base Pinza
+    const manoGeo = new THREE.BoxGeometry(0.5, 0.2, 0.5);
+    const mano = new THREE.Mesh(manoGeo, material);
+    munecaGroup.add(mano);
+
+    // Pinzas
+    const pinzaGeo = new THREE.BoxGeometry(0.1, 0.4, 0.2);
+    const pIzq = new THREE.Mesh(pinzaGeo, material);
+    const pDer = new THREE.Mesh(pinzaGeo, material);
+    pIzq.position.set(-0.2, 0.3, 0);
+    pDer.position.set(0.2, 0.3, 0);
+    mano.add(pIzq, pDer);
+
+    camera.position.set(5, 5, 8);
+    camera.lookAt(0, 0, 0);
+
+    // --- LÓGICA DE MOVIMIENTO ---
+    const targets = { hY: 0, hX: 0, c: 0, m: 0, p: 0.2 };
+    let speed = 0.05;
+
+    // Listeners para los controles
+    const updateVal = (id, val) => document.getElementById('val-'+id).innerText = val;
+
+    document.getElementById('hombroY').addEventListener('input', (e) => { targets.hY = THREE.MathUtils.degToRad(e.target.value); updateVal('hombroY', e.target.value); });
+    document.getElementById('hombroX').addEventListener('input', (e) => { targets.hX = THREE.MathUtils.degToRad(e.target.value); updateVal('hombroX', e.target.value); });
+    document.getElementById('codo').addEventListener('input', (e) => { targets.c = THREE.MathUtils.degToRad(e.target.value); updateVal('codo', e.target.value); });
+    document.getElementById('muneca').addEventListener('input', (e) => { targets.m = THREE.MathUtils.degToRad(e.target.value); updateVal('muneca', e.target.value); });
+    document.getElementById('pinza').addEventListener('input', (e) => { targets.p = parseFloat(e.target.value); updateVal('pinza', e.target.value); });
+    document.getElementById('speed').addEventListener('input', (e) => { speed = parseFloat(e.target.value); updateVal('speed', e.target.value); });
+
+    function animate() {
+        requestAnimationFrame(animate);
+
+        // Suavizado de movimiento (Interpolación lineal)
+        hombroGroup.rotation.y += (targets.hY - hombroGroup.rotation.y) * speed;
+        hombroGroup.rotation.x += (targets.hX - hombroGroup.rotation.x) * speed;
+        codoGroup.rotation.x += (targets.c - codoGroup.rotation.x) * speed;
+        munecaGroup.rotation.y += (targets.m - munecaGroup.rotation.y) * speed;
+        
+        // Movimiento pinzas
+        pIzq.position.x += ((-targets.p) - pIzq.position.x) * speed;
+        pDer.position.x += (targets.p - pDer.position.x) * speed;
+
+        renderer.render(scene, camera);
+    }
+
+    // Ajuste de ventana
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+</script>
+</body>
+</html>
